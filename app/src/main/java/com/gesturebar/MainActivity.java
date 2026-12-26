@@ -10,6 +10,9 @@ import java.util.function.Consumer;
 import android.content.*;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
 import android.provider.Settings;
 import android.widget.*;
 
@@ -250,18 +253,66 @@ public class MainActivity extends Activity {
         for (int i = 0; i < entries.size(); i++) {
             int at = i;
             Apps.App app = Apps.find(apps, entries.get(i));
-            Button row = new Button(this);
-            row.setAllCaps(false);
-            row.setText((i + 1) + ". " + (app == null ? "(사용할 수 없는 앱)" : app.label));
-            row.setOnClickListener(v -> new AlertDialog.Builder(this)
-                    .setItems(new String[]{"앞으로 이동", "뒤로 이동", "삭제"}, (dialog, which) -> {
-                        String entry = entries.remove(at);
-                        if (which == 0) entries.add(Math.max(0, at - 1), entry);
-                        if (which == 1) entries.add(Math.min(entries.size(), at + 1), entry);
-                        savePanel(entries);
-                    }).show());
-            panelList.addView(row);
+            LinearLayout row = new LinearLayout(this);
+            row.setBackgroundColor(0xFF2A344F);
+            TextView handle = cell("☰");
+            TextView name = cell(app == null ? "(사용할 수 없는 앱)" : app.label);
+            name.setGravity(Gravity.CENTER_VERTICAL);
+            TextView remove = cell("✕");
+            row.addView(handle, dp(56), dp(52));
+            row.addView(name, new LinearLayout.LayoutParams(0, dp(52), 1));
+            row.addView(remove, dp(52), dp(52));
+            remove.setOnClickListener(v -> {
+                entries.remove(at);
+                savePanel(entries);
+            });
+            handle.setOnTouchListener(dragRow(row, entries, at));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.topMargin = dp(4);
+            panelList.addView(row, lp);
         }
+    }
+
+    private TextView cell(String value) {
+        TextView t = new TextView(this);
+        t.setText(value);
+        t.setTextSize(16);
+        t.setTextColor(0xFFFFFFFF);
+        t.setGravity(Gravity.CENTER);
+        t.setSingleLine();
+        return t;
+    }
+
+    // ☰ 를 잡고 위아래로 끌어 순서 변경
+    private View.OnTouchListener dragRow(View row, List<String> entries, int from) {
+        float[] start = new float[2];
+        return (v, e) -> {
+            ScrollView scroll = (ScrollView) panelList.getParent().getParent().getParent();
+            int action = e.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                start[0] = e.getRawY();
+                start[1] = scroll.getScrollY();
+                v.getParent().requestDisallowInterceptTouchEvent(true);
+                row.setTranslationZ(dp(8));
+                row.setAlpha(.8f);
+                return true;
+            }
+            float moved = e.getRawY() - start[0] + scroll.getScrollY() - start[1];
+            if (action == MotionEvent.ACTION_MOVE) {
+                row.setTranslationY(moved);
+                int height = getResources().getDisplayMetrics().heightPixels;
+                if (e.getRawY() > height - dp(90)) scroll.scrollBy(0, dp(8));
+                else if (e.getRawY() < dp(90)) scroll.scrollBy(0, -dp(8));
+            } else if (action == MotionEvent.ACTION_UP) {
+                int to = from + Math.round(moved / (row.getHeight() + dp(4)));
+                to = Math.max(0, Math.min(entries.size() - 1, to));
+                entries.add(to, entries.remove(from));
+                panelList.post(() -> savePanel(entries));
+            } else if (action == MotionEvent.ACTION_CANCEL) {
+                panelList.post(this::drawPanelList);
+            }
+            return true;
+        };
     }
 
     private boolean enabled() {

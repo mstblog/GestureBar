@@ -6,7 +6,6 @@ import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
 import android.view.*;
 import android.widget.*;
-import java.util.ArrayList;
 import java.util.List;
 
 class Panel {
@@ -16,8 +15,6 @@ class Panel {
     private final float d;
     private GridLayout grid;
     private ScrollView scroll;
-    private boolean editing;
-    private final List<String> shown = new ArrayList<>();
 
     private Panel(Context c, Runnable close) {
         this.c = c;
@@ -64,28 +61,12 @@ class Panel {
         scroll.addView(grid);
         box.addView(scroll, new LinearLayout.LayoutParams(-2, 0, 1));
 
-        TextView hint = text("끌어서 위치 변경", 11);
-        hint.setVisibility(View.GONE);
-        box.addView(hint, dp(180), dp(18));
-
-        LinearLayout footer = new LinearLayout(c);
-        TextView add = text("＋ 앱 추가", 14);
-        add.setVisibility(View.GONE);
-        add.setOnClickListener(v -> {
-            c.startActivity(new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            close.run();
-        });
         TextView edit = text("✎ 편집", 15);
         edit.setOnClickListener(v -> {
-            editing = !editing;
-            edit.setText(editing ? "✓ 완료" : "✎ 편집");
-            add.setVisibility(editing ? View.VISIBLE : View.GONE);
-            hint.setVisibility(editing ? View.VISIBLE : View.GONE);
-            fill();
+            close.run();
+            c.startActivity(new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         });
-        footer.addView(add, new LinearLayout.LayoutParams(0, -1, 1));
-        footer.addView(edit, new LinearLayout.LayoutParams(0, -1, 1));
-        box.addView(footer, dp(180), dp(42));
+        box.addView(edit, dp(180), dp(42));
         fill();
 
         int screen = c.getResources().getDisplayMetrics().heightPixels;
@@ -102,12 +83,10 @@ class Panel {
 
     private void fill() {
         grid.removeAllViews();
-        shown.clear();
         List<Apps.App> apps = Apps.all(c);
         for (String entry : Apps.panel(p)) {
             Apps.App app = Apps.find(apps, entry);
             if (app == null) continue;
-            shown.add(entry);
             LinearLayout cell = new LinearLayout(c);
             cell.setOrientation(LinearLayout.VERTICAL);
             cell.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -116,15 +95,10 @@ class Panel {
             icon.setImageDrawable(icon(apps, app));
             cell.addView(icon, dp(44), dp(44));
             cell.addView(text(app.info == null ? app.label : app.info.getLabel().toString(), 11), -1, -2);
-            if (editing) {
-                cell.setOnTouchListener(this::drag);
-                cell.setTag(entry);
-            } else {
-                cell.setOnClickListener(v -> {
-                    close.run();
-                    Apps.launch(c, entry);
-                });
-            }
+            cell.setOnClickListener(v -> {
+                close.run();
+                Apps.launch(c, entry);
+            });
             grid.addView(cell, new ViewGroup.LayoutParams(dp(60), -2));
         }
     }
@@ -135,38 +109,5 @@ class Panel {
         for (Apps.App other : apps) // 같은 이름의 개인용 앱 아이콘을 빌려 씀
             if (other.label.equals(name)) return other.info.getBadgedIcon(0);
         return c.getDrawable(android.R.drawable.ic_lock_lock);
-    }
-
-    private boolean drag(View cell, MotionEvent e) {
-        int[] at = new int[2];
-        grid.getLocationOnScreen(at);
-        float x = e.getRawX() - at[0], y = e.getRawY() - at[1];
-        int action = e.getActionMasked();
-        if (action == MotionEvent.ACTION_DOWN) {
-            cell.getParent().requestDisallowInterceptTouchEvent(true);
-            cell.setElevation(8 * d);
-            cell.setAlpha(.7f);
-        } else if (action == MotionEvent.ACTION_MOVE) {
-            cell.setTranslationX(x - cell.getLeft() - cell.getWidth() / 2f);
-            cell.setTranslationY(y - cell.getTop() - cell.getHeight() / 2f);
-            int visible = (int) y - scroll.getScrollY(); // 가장자리에서는 자동 스크롤
-            if (visible > scroll.getHeight() - dp(40)) scroll.scrollBy(0, dp(8));
-            else if (visible < dp(40)) scroll.scrollBy(0, -dp(8));
-        } else if (action == MotionEvent.ACTION_UP) {
-            int col = Math.max(0, Math.min(2, (int) (x / cell.getWidth())));
-            int row = Math.max(0, (int) (y / cell.getHeight()));
-            int target = Math.min(shown.size() - 1, row * 3 + col);
-            List<String> entries = Apps.panel(p);
-            String moved = (String) cell.getTag();
-            int to = entries.indexOf(shown.get(target));
-            if (to >= 0 && entries.remove(moved)) {
-                entries.add(to, moved);
-                p.edit().putString("panel", String.join("\n", entries)).apply();
-            }
-            fill();
-        } else if (action == MotionEvent.ACTION_CANCEL) {
-            fill();
-        }
-        return true;
     }
 }
