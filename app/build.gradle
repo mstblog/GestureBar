@@ -2,5 +2,6 @@ plugins { id 'com.android.application' version '8.5.2' }
 android {
     namespace 'com.gesturebar'
     compileSdk 34
-    defaultConfig { applicationId 'com.gesturebar'; minSdk 30; targetSdk 34; versionCode 1; versionName '1.0' }
+    defaultConfig { applicationId 'com.gesturebar'; minSdk 30; targetSdk 34; versionCode 3; versionName '3.0' }
+    signingConfigs { debug { storeFile file('debug.p12'); storeType 'pkcs12'; storePassword 'android'; keyAlias 'key'; keyPassword 'android' } }
 }
