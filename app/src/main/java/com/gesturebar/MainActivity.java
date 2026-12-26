@@ -109,9 +109,9 @@ public class MainActivity extends Activity {
         LinearLayout edge = card(root);
         text(edge, "엣지패널 핸들 위치 (실제 핸들과 맞춰주세요)");
         Button edgeSide = new Button(this);
-        edgeSide.setText(prefs.getInt("edgeSide", 1) == 0 ? "핸들: 왼쪽" : "핸들: 오른쪽");
+        edgeSide.setText(prefs.getInt("edgeSide", 0) == 0 ? "핸들: 왼쪽" : "핸들: 오른쪽");
         edgeSide.setOnClickListener(v -> {
-            int next = 1 - prefs.getInt("edgeSide", 1);
+            int next = 1 - prefs.getInt("edgeSide", 0);
             prefs.edit().putInt("edgeSide", next).apply();
             edgeSide.setText(next == 0 ? "핸들: 왼쪽" : "핸들: 오른쪽");
         });
@@ -130,6 +130,13 @@ public class MainActivity extends Activity {
             public void onStopTrackingTouch(SeekBar s) {}
         });
         edge.addView(pos);
+        Button test = new Button(this);
+        test.setText("엣지패널 열기 시험 (빨간 점 = 시작 위치)");
+        test.setOnClickListener(v -> {
+            if (!enabled()) Toast.makeText(this, "접근성 권한을 먼저 켜주세요", Toast.LENGTH_SHORT).show();
+            else prefs.edit().putLong("edgeTest", System.currentTimeMillis()).apply();
+        });
+        edge.addView(test);
 
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(0xFF0B1022);

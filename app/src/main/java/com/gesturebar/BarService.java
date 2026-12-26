@@ -34,7 +34,32 @@ public class BarService extends AccessibilityService implements SharedPreference
         refresh();
     }
 
-    @Override public void onSharedPreferenceChanged(SharedPreferences p, String key) { refresh(); }
+    @Override public void onSharedPreferenceChanged(SharedPreferences p, String key) {
+        if ("edgeTest".equals(key)) testEdge();
+        else refresh();
+    }
+
+    // 밀기 시작점을 빨간 점으로 보여준 뒤 실행
+    private void testEdge() {
+        Rect screen = wm.getMaximumWindowMetrics().getBounds();
+        View dot = new View(this);
+        GradientDrawable g = new GradientDrawable();
+        g.setShape(GradientDrawable.OVAL);
+        g.setColor(0xFFFF1744);
+        dot.setBackground(g);
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(dp(28), dp(28),
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT);
+        lp.gravity = (prefs.getInt("edgeSide", 0) == 0 ? Gravity.LEFT : Gravity.RIGHT) | Gravity.TOP;
+        lp.y = screen.height() * prefs.getInt("edgePos", 25) / 100 - dp(14);
+        wm.addView(dot, lp);
+        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+            wm.removeView(dot);
+            openEdgePanel();
+        }, 2000);
+    }
 
     private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
 
@@ -100,7 +125,6 @@ public class BarService extends AccessibilityService implements SharedPreference
     private void run(View v, String side, int gesture) {
         int action = action(prefs, side, gesture);
         if (action == 5) return;
-        v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
         if (action == 0) performGlobalAction(GLOBAL_ACTION_BACK);
         else if (action == 1) performGlobalAction(GLOBAL_ACTION_HOME);
         else if (action == 2) performGlobalAction(GLOBAL_ACTION_RECENTS);
@@ -119,17 +143,21 @@ public class BarService extends AccessibilityService implements SharedPreference
     // 삼성은 엣지패널 호출 API가 없어, 핸들을 안쪽으로 미는 동작을 대신 실행
     private void openEdgePanel() {
         Rect screen = wm.getMaximumWindowMetrics().getBounds();
-        boolean left = prefs.getInt("edgeSide", 1) == 0;
-        float x = left ? 2 : screen.width() - 3;
+        boolean left = prefs.getInt("edgeSide", 0) == 0;
+        float x = left ? 1 : screen.width() - 2;
         float y = screen.height() * prefs.getInt("edgePos", 25) / 100f;
         Path path = new Path();
         path.moveTo(x, y);
-        path.lineTo(x + (left ? dp(160) : -dp(160)), y);
+        path.lineTo(x + (left ? dp(220) : -dp(220)), y);
         passThrough(true);
         Handler handler = new Handler(Looper.getMainLooper());
         handler.postDelayed(() -> dispatchGesture(new GestureDescription.Builder()
-                .addStroke(new GestureDescription.StrokeDescription(path, 0, 250)).build(), null, null), 100);
-        handler.postDelayed(() -> passThrough(false), 500);
+                .addStroke(new GestureDescription.StrokeDescription(path, 0, 350)).build(), new GestureResultCallback() {
+            @Override public void onCancelled(GestureDescription d) {
+                Toast.makeText(BarService.this, "밀기 동작이 취소됐어요", Toast.LENGTH_SHORT).show();
+            }
+        }, null), 150);
+        handler.postDelayed(() -> passThrough(false), 700);
     }
 
     private void passThrough(boolean on) {
