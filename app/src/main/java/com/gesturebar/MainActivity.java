@@ -1,6 +1,14 @@
 package com.gesturebar;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.text.Editable;
+import android.text.TextWatcher;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Consumer;
 import android.content.*;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
@@ -87,20 +95,10 @@ public class MainActivity extends Activity {
             String side = BarService.SIDES[i];
             LinearLayout c = card(root);
             toggle(c, names[i], side + "use", true);
-            text(c, "위로 스와이프하면");
-            RadioGroup group = new RadioGroup(this);
-            group.setOrientation(LinearLayout.HORIZONTAL);
-            String[] actions = {"뒤로가기", "홈 화면", "최근 앱"};
-            for (int a = 0; a < 3; a++) {
-                RadioButton r = new RadioButton(this);
-                r.setId(100 + a);
-                r.setText(actions[a]);
-                r.setTextColor(0xFFFFFFFF);
-                group.addView(r, new RadioGroup.LayoutParams(0, -2, 1));
-            }
-            group.check(100 + BarService.get(prefs, side, "action"));
-            group.setOnCheckedChangeListener((g, id) -> prefs.edit().putInt(side + "action", id - 100).apply());
-            c.addView(group);
+            text(c, "스와이프 동작 (눌러서 변경)");
+            String[] arrows = i == 0 ? new String[]{"↑ 위", "→ 직선", "↗ 대각선 위", "↘ 대각선 아래"}
+                    : new String[]{"↑ 위", "← 직선", "↖ 대각선 위", "↙ 대각선 아래"};
+            for (int g = 0; g < 4; g++) gesture(c, side, g, arrows[g]);
             slider(c, side, "margin", "가장자리 여백", 0, 100, "dp");
             slider(c, side, "width", "바 너비", 4, 50, "dp");
             slider(c, side, "height", "바 높이", 60, 600, "dp");
@@ -108,11 +106,102 @@ public class MainActivity extends Activity {
             slider(c, side, "clear", "투명도 (100%는 안 보임)", 0, 100, "%");
         }
 
+        LinearLayout edge = card(root);
+        text(edge, "엣지패널 핸들 위치 (실제 핸들과 맞춰주세요)");
+        Button edgeSide = new Button(this);
+        edgeSide.setText(prefs.getInt("edgeSide", 1) == 0 ? "핸들: 왼쪽" : "핸들: 오른쪽");
+        edgeSide.setOnClickListener(v -> {
+            int next = 1 - prefs.getInt("edgeSide", 1);
+            prefs.edit().putInt("edgeSide", next).apply();
+            edgeSide.setText(next == 0 ? "핸들: 왼쪽" : "핸들: 오른쪽");
+        });
+        edge.addView(edgeSide);
+        TextView posLabel = text(edge, "위에서부터  " + prefs.getInt("edgePos", 25) + "%");
+        SeekBar pos = new SeekBar(this);
+        pos.setMin(5);
+        pos.setMax(95);
+        pos.setProgress(prefs.getInt("edgePos", 25));
+        pos.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int v, boolean user) {
+                posLabel.setText("위에서부터  " + v + "%");
+                prefs.edit().putInt("edgePos", v).apply();
+            }
+            public void onStartTrackingTouch(SeekBar s) {}
+            public void onStopTrackingTouch(SeekBar s) {}
+        });
+        edge.addView(pos);
+
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(0xFF0B1022);
         scroll.setFitsSystemWindows(true);
         scroll.addView(root);
         setContentView(scroll);
+    }
+
+    private static final String[] ACTIONS = {"뒤로가기", "홈 화면", "최근 앱", "엣지패널", "앱 열기", "사용 안 함"};
+
+    private void gesture(LinearLayout parent, String side, int g, String arrow) {
+        Button button = new Button(this);
+        button.setAllCaps(false);
+        label(button, side, g, arrow);
+        button.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle(arrow)
+                .setItems(ACTIONS, (d, which) -> {
+                    if (which == 4) pickApp(button, side, g, arrow);
+                    else {
+                        prefs.edit().putInt(side + "a" + g, which).apply();
+                        label(button, side, g, arrow);
+                    }
+                }).show());
+        parent.addView(button);
+    }
+
+    private void label(Button button, String side, int g, String arrow) {
+        int action = BarService.action(prefs, side, g);
+        String name = action == 4 ? prefs.getString(side + "n" + g, "") + " 열기" : ACTIONS[action];
+        button.setText(arrow + "  :  " + name);
+    }
+
+    private void pickApp(Button button, String side, int g, String arrow) {
+        PackageManager pm = getPackageManager();
+        List<ResolveInfo> apps = pm.queryIntentActivities(
+                new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0);
+        apps.sort(new ResolveInfo.DisplayNameComparator(pm));
+        List<ResolveInfo> shown = new ArrayList<>();
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1);
+        Consumer<String> filter = q -> {
+            shown.clear();
+            adapter.clear();
+            for (ResolveInfo app : apps) {
+                String name = app.loadLabel(pm).toString();
+                if (name.toLowerCase().contains(q.toLowerCase().trim())) {
+                    shown.add(app);
+                    adapter.add(name);
+                }
+            }
+        };
+        filter.accept("");
+        EditText search = new EditText(this);
+        search.setHint("🔍 앱 이름 검색");
+        search.setSingleLine();
+        search.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            public void onTextChanged(CharSequence s, int a, int b, int c) { filter.accept(s.toString()); }
+            public void afterTextChanged(Editable s) {}
+        });
+        ListView list = new ListView(this);
+        list.setAdapter(adapter);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.addView(search);
+        box.addView(list, new LinearLayout.LayoutParams(-1, dp(360)));
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("앱 선택").setView(box).show();
+        list.setOnItemClickListener((parent, view, position, id) -> {
+            prefs.edit().putInt(side + "a" + g, 4)
+                    .putString(side + "p" + g, shown.get(position).activityInfo.packageName)
+                    .putString(side + "n" + g, adapter.getItem(position)).apply();
+            label(button, side, g, arrow);
+            dialog.dismiss();
+        });
     }
 
     private boolean enabled() {

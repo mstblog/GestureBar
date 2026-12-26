@@ -1,6 +1,13 @@
 package com.gesturebar;
 
 import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.GestureDescription;
+import android.content.Intent;
+import android.graphics.Path;
+import android.graphics.Rect;
+import android.os.Handler;
+import android.os.Looper;
+import android.widget.Toast;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.PixelFormat;
@@ -59,6 +66,8 @@ public class BarService extends AccessibilityService implements SharedPreference
             if (bars[i] == null) {
                 bars[i] = new View(this);
                 bars[i].setOnTouchListener(swipe(side));
+                bars[i].addOnLayoutChangeListener((v, l, t, r, bt, a, c, d, f) ->
+                        v.setSystemGestureExclusionRects(java.util.Collections.singletonList(new Rect(0, 0, r - l, bt - t))));
                 bars[i].setBackground(g);
                 wm.addView(bars[i], lp);
             } else {
@@ -75,15 +84,62 @@ public class BarService extends AccessibilityService implements SharedPreference
                 down[0] = e.getRawX();
                 down[1] = e.getRawY();
             } else if (e.getActionMasked() == MotionEvent.ACTION_UP) {
-                float dx = e.getRawX() - down[0], up = down[1] - e.getRawY();
-                if (up > dp(40) && up > Math.abs(dx)) {
-                    int[] actions = {GLOBAL_ACTION_BACK, GLOBAL_ACTION_HOME, GLOBAL_ACTION_RECENTS};
-                    v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
-                    performGlobalAction(actions[get(prefs, side, "action")]);
-                }
+                float inward = (e.getRawX() - down[0]) * (side.equals("L") ? 1 : -1);
+                float up = down[1] - e.getRawY();
+                if (Math.hypot(inward, up) < dp(40)) return true;
+                double angle = Math.toDegrees(Math.atan2(up, inward));
+                // 0: 위, 1: 직선, 2: 대각선 위, 3: 대각선 아래
+                int gesture = angle >= 67.5 && angle <= 112.5 ? 0 : Math.abs(angle) < 22.5 ? 1
+                        : angle >= 22.5 && angle < 67.5 ? 2 : angle <= -22.5 && angle > -67.5 ? 3 : -1;
+                if (gesture >= 0) run(v, side, gesture);
             }
             return true;
         };
+    }
+
+    private void run(View v, String side, int gesture) {
+        int action = action(prefs, side, gesture);
+        if (action == 5) return;
+        v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+        if (action == 0) performGlobalAction(GLOBAL_ACTION_BACK);
+        else if (action == 1) performGlobalAction(GLOBAL_ACTION_HOME);
+        else if (action == 2) performGlobalAction(GLOBAL_ACTION_RECENTS);
+        else if (action == 3) openEdgePanel();
+        else {
+            Intent app = getPackageManager().getLaunchIntentForPackage(prefs.getString(side + "p" + gesture, ""));
+            if (app == null) Toast.makeText(this, "앱을 다시 지정해 주세요", Toast.LENGTH_SHORT).show();
+            else startActivity(app.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        }
+    }
+
+    static int action(SharedPreferences p, String side, int gesture) {
+        return p.getInt(side + "a" + gesture, gesture == 0 ? 0 : 5);
+    }
+
+    // 삼성은 엣지패널 호출 API가 없어, 핸들을 안쪽으로 미는 동작을 대신 실행
+    private void openEdgePanel() {
+        Rect screen = wm.getMaximumWindowMetrics().getBounds();
+        boolean left = prefs.getInt("edgeSide", 1) == 0;
+        float x = left ? 2 : screen.width() - 3;
+        float y = screen.height() * prefs.getInt("edgePos", 25) / 100f;
+        Path path = new Path();
+        path.moveTo(x, y);
+        path.lineTo(x + (left ? dp(160) : -dp(160)), y);
+        passThrough(true);
+        Handler handler = new Handler(Looper.getMainLooper());
+        handler.postDelayed(() -> dispatchGesture(new GestureDescription.Builder()
+                .addStroke(new GestureDescription.StrokeDescription(path, 0, 250)).build(), null, null), 100);
+        handler.postDelayed(() -> passThrough(false), 500);
+    }
+
+    private void passThrough(boolean on) {
+        for (View bar : bars) {
+            if (bar == null) continue;
+            WindowManager.LayoutParams lp = (WindowManager.LayoutParams) bar.getLayoutParams();
+            if (on) lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            else lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            wm.updateViewLayout(bar, lp);
+        }
     }
 
     private void remove(int i) {
