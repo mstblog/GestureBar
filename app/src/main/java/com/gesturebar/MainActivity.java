@@ -128,6 +128,21 @@ public class MainActivity extends Activity {
             savePanel(entries);
         }));
         panel.addView(add);
+        Button secure = new Button(this);
+        secure.setText("🔒 보안폴더 앱 추가 (홈 화면 아이콘)");
+        secure.setOnClickListener(v -> {
+            EditText name = new EditText(this);
+            name.setHint("홈 화면에 표시된 이름 그대로");
+            name.setSingleLine();
+            new AlertDialog.Builder(this).setTitle("보안폴더 앱 이름").setView(name)
+                    .setPositiveButton("추가", (dialog, w) -> {
+                        String value = name.getText().toString().trim();
+                        List<String> entries = Apps.panel(prefs);
+                        if (!value.isEmpty() && !entries.contains("home:" + value)) entries.add("home:" + value);
+                        savePanel(entries);
+                    }).show();
+        });
+        panel.addView(secure);
         panelList = new LinearLayout(this);
         panelList.setOrientation(LinearLayout.VERTICAL);
         panel.addView(panelList);
@@ -256,6 +271,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        drawPanelList();
         if (!enabled() && master.isChecked()) master.setChecked(false);
     }
 }

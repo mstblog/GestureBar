@@ -14,6 +14,7 @@ import android.graphics.PixelFormat;
 import android.graphics.drawable.GradientDrawable;
 import android.view.*;
 import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
 
 public class BarService extends AccessibilityService implements SharedPreferences.OnSharedPreferenceChangeListener {
     static final String[] SIDES = {"L", "R"};
@@ -154,6 +155,28 @@ public class BarService extends AccessibilityService implements SharedPreference
 
     static int action(SharedPreferences p, String side, int gesture) {
         return p.getInt(side + "a" + gesture, gesture == 0 ? 0 : 5);
+    }
+
+    // 홈 화면에서 이름이 같은 아이콘을 찾아 누름. '보안' 표시가 있는 아이콘 우선
+    void tapHome(String name) {
+        performGlobalAction(GLOBAL_ACTION_HOME);
+        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+            AccessibilityNodeInfo root = getRootInActiveWindow();
+            AccessibilityNodeInfo found = null;
+            if (root != null) {
+                for (AccessibilityNodeInfo node : root.findAccessibilityNodeInfosByText(name)) {
+                    String all = node.getText() + " " + node.getContentDescription();
+                    if (!node.isVisibleToUser()) continue;
+                    boolean exact = name.contentEquals(String.valueOf(node.getText()))
+                            || String.valueOf(node.getContentDescription()).startsWith(name);
+                    if (all.contains("보안")) { found = node; break; }
+                    if (exact) found = node;
+                }
+            }
+            while (found != null && !found.isClickable()) found = found.getParent();
+            if (found == null || !found.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                Toast.makeText(this, "홈 첫 화면에서 '" + name + "' 아이콘을 찾지 못했어요", Toast.LENGTH_LONG).show();
+        }, 700);
     }
 
     private void remove(int i) {

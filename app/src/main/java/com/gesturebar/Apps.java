@@ -39,11 +39,21 @@ class Apps {
     }
 
     static App find(List<App> apps, String entry) {
+        if (entry.startsWith("home:")) { // 홈 화면 아이콘을 대신 눌러 실행 (보안폴더)
+            App app = new App();
+            app.entry = entry;
+            app.label = "🔒 " + entry.substring(5);
+            return app;
+        }
         for (App app : apps) if (app.entry.equals(entry)) return app;
         return null;
     }
 
     static void launch(Context c, String entry) {
+        if (entry.startsWith("home:")) {
+            if (c instanceof BarService) ((BarService) c).tapHome(entry.substring(5));
+            return;
+        }
         App app = find(all(c), entry);
         try {
             c.getSystemService(LauncherApps.class)
