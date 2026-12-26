@@ -131,7 +131,7 @@ class Panel {
 
     private Drawable icon(List<Apps.App> apps, Apps.App app) {
         if (app.info != null) return app.info.getBadgedIcon(0);
-        String name = app.entry.substring(5);
+        String name = Apps.name(app.entry);
         for (Apps.App other : apps) // 같은 이름의 개인용 앱 아이콘을 빌려 씀
             if (other.label.equals(name)) return other.info.getBadgedIcon(0);
         return c.getDrawable(android.R.drawable.ic_lock_lock);

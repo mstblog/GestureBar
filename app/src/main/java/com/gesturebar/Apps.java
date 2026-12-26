@@ -33,16 +33,20 @@ class Apps {
         return list;
     }
 
+    static String name(String entry) {
+        return entry.substring(4).split(",", 3)[2];
+    }
+
     static List<String> panel(SharedPreferences p) {
         String s = p.getString("panel", "");
         return new ArrayList<>(s.isEmpty() ? Collections.<String>emptyList() : Arrays.asList(s.split("\n")));
     }
 
     static App find(List<App> apps, String entry) {
-        if (entry.startsWith("home:")) { // 홈 화면 아이콘을 대신 눌러 실행 (보안폴더)
+        if (entry.startsWith("tap:")) { // 홈 화면 아이콘을 대신 눌러 실행 (보안폴더)
             App app = new App();
             app.entry = entry;
-            app.label = "🔒 " + entry.substring(5);
+            app.label = "🔒 " + name(entry);
             return app;
         }
         for (App app : apps) if (app.entry.equals(entry)) return app;
@@ -50,8 +54,8 @@ class Apps {
     }
 
     static void launch(Context c, String entry) {
-        if (entry.startsWith("home:")) {
-            if (c instanceof BarService) ((BarService) c).tapHome(entry.substring(5));
+        if (entry.startsWith("tap:")) {
+            if (c instanceof BarService) ((BarService) c).tapAt(entry);
             return;
         }
         App app = find(all(c), entry);

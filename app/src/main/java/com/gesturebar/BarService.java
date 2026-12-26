@@ -14,7 +14,9 @@ import android.graphics.PixelFormat;
 import android.graphics.drawable.GradientDrawable;
 import android.view.*;
 import android.view.accessibility.AccessibilityEvent;
-import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
+import android.widget.TextView;
+import java.util.List;
 
 public class BarService extends AccessibilityService implements SharedPreferences.OnSharedPreferenceChangeListener {
     static final String[] SIDES = {"L", "R"};
@@ -36,7 +38,9 @@ public class BarService extends AccessibilityService implements SharedPreference
     }
 
     @Override public void onSharedPreferenceChanged(SharedPreferences p, String key) {
-        if ("panelTest".equals(key)) showPanel(prefs.getString("panelSide", "L"));
+        if ("capture".equals(key)) capture(prefs.getString("captureName", ""));
+        else if ("captureName".equals(key)) return;
+        else if ("panelTest".equals(key)) showPanel(prefs.getString("panelSide", "L"));
         else if (!"panel".equals(key)) refresh();
     }
 
@@ -64,16 +68,22 @@ public class BarService extends AccessibilityService implements SharedPreference
                 remove(i);
                 continue;
             }
-            int screen = getResources().getDisplayMetrics().heightPixels;
+            int screen = wm.getMaximumWindowMetrics().getBounds().height();
             WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                     dp(get(prefs, side, "width")),
                     Math.min(dp(get(prefs, side, "height")), screen),
                     WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                     PixelFormat.TRANSLUCENT);
-            lp.gravity = (i == 0 ? Gravity.LEFT : Gravity.RIGHT) | Gravity.CENTER_VERTICAL;
+            lp.gravity = (i == 0 ? Gravity.LEFT : Gravity.RIGHT) | Gravity.TOP;
             lp.x = dp(get(prefs, side, "margin")); // 화면 가장자리에서 띄우는 여백
-            lp.y = screen * get(prefs, side, "pos") / 100;
+            int top = (screen - lp.height) / 2 + screen * get(prefs, side, "pos") / 100;
+            top = Math.max(0, Math.min(top, screen - lp.height));
+            if (keyboardTop < screen) { // 키보드가 열리면 그 위로 이동
+                lp.height = Math.min(lp.height, keyboardTop);
+                top = Math.min(top, keyboardTop - lp.height);
+            }
+            lp.y = top;
 
             // 투명도 100%면 완전히 안 보이지만 터치는 동작
             float show = (100 - get(prefs, side, "clear")) / 100f;
@@ -157,26 +167,74 @@ public class BarService extends AccessibilityService implements SharedPreference
         return p.getInt(side + "a" + gesture, gesture == 0 ? 0 : 5);
     }
 
-    // 홈 화면에서 이름이 같은 아이콘을 찾아 누름. '보안' 표시가 있는 아이콘 우선
-    void tapHome(String name) {
+    // 홈 화면으로 이동한 뒤, 저장해 둔 아이콘 위치를 대신 누름
+    void tapAt(String entry) {
+        String[] a = entry.substring(4).split(",", 3);
+        Path path = new Path();
+        path.moveTo(Float.parseFloat(a[0]), Float.parseFloat(a[1]));
+        performGlobalAction(GLOBAL_ACTION_HOME);
+        Handler handler = new Handler(Looper.getMainLooper());
+        handler.postDelayed(() -> {
+            passThrough(true);
+            handler.postDelayed(() -> dispatchGesture(new GestureDescription.Builder()
+                    .addStroke(new GestureDescription.StrokeDescription(path, 0, 60)).build(), null, null), 100);
+            handler.postDelayed(() -> passThrough(false), 500);
+        }, 900);
+    }
+
+    private void passThrough(boolean on) {
+        for (View bar : bars) {
+            if (bar == null) continue;
+            WindowManager.LayoutParams lp = (WindowManager.LayoutParams) bar.getLayoutParams();
+            if (on) lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            else lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            wm.updateViewLayout(bar, lp);
+        }
+    }
+
+    // 홈 화면에서 아이콘을 한 번 누르게 해 위치를 저장
+    private void capture(String name) {
         performGlobalAction(GLOBAL_ACTION_HOME);
         new Handler(Looper.getMainLooper()).postDelayed(() -> {
-            AccessibilityNodeInfo root = getRootInActiveWindow();
-            AccessibilityNodeInfo found = null;
-            if (root != null) {
-                for (AccessibilityNodeInfo node : root.findAccessibilityNodeInfosByText(name)) {
-                    String all = node.getText() + " " + node.getContentDescription();
-                    if (!node.isVisibleToUser()) continue;
-                    boolean exact = name.contentEquals(String.valueOf(node.getText()))
-                            || String.valueOf(node.getContentDescription()).startsWith(name);
-                    if (all.contains("보안")) { found = node; break; }
-                    if (exact) found = node;
+            TextView guide = new TextView(this);
+            guide.setText("\n\n\n'" + name + "' 아이콘의 가운데를 한 번 누르세요");
+            guide.setTextSize(18);
+            guide.setTextColor(0xFFFFFFFF);
+            guide.setShadowLayer(8, 0, 0, 0xFF000000);
+            guide.setGravity(Gravity.CENTER_HORIZONTAL);
+            guide.setBackgroundColor(0x33000000);
+            guide.setOnTouchListener((v, e) -> {
+                if (e.getActionMasked() == MotionEvent.ACTION_UP) {
+                    wm.removeView(v);
+                    List<String> entries = Apps.panel(prefs);
+                    entries.add("tap:" + e.getRawX() + "," + e.getRawY() + "," + name);
+                    prefs.edit().putString("panel", String.join("\n", entries)).apply();
+                    Toast.makeText(this, "패널에 추가했어요", Toast.LENGTH_SHORT).show();
                 }
-            }
-            while (found != null && !found.isClickable()) found = found.getParent();
-            if (found == null || !found.performAction(AccessibilityNodeInfo.ACTION_CLICK))
-                Toast.makeText(this, "홈 첫 화면에서 '" + name + "' 아이콘을 찾지 못했어요", Toast.LENGTH_LONG).show();
+                return true;
+            });
+            wm.addView(guide, new WindowManager.LayoutParams(-1, -1,
+                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    PixelFormat.TRANSLUCENT));
         }, 700);
+    }
+
+    private int keyboardTop = Integer.MAX_VALUE;
+
+    private void checkKeyboard() {
+        int top = Integer.MAX_VALUE;
+        for (AccessibilityWindowInfo window : getWindows()) {
+            if (window.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
+                Rect bounds = new Rect();
+                window.getBoundsInScreen(bounds);
+                if (bounds.height() > 0) top = bounds.top;
+            }
+        }
+        if (top != keyboardTop) {
+            keyboardTop = top;
+            refresh();
+        }
     }
 
     private void remove(int i) {
@@ -188,7 +246,9 @@ public class BarService extends AccessibilityService implements SharedPreference
         closePanel();
         if (prefs != null) refresh();
     }
-    @Override public void onAccessibilityEvent(AccessibilityEvent e) {}
+    @Override public void onAccessibilityEvent(AccessibilityEvent e) {
+        if (prefs != null) checkKeyboard();
+    }
     @Override public void onInterrupt() {}
     @Override public void onDestroy() {
         if (prefs != null) {
