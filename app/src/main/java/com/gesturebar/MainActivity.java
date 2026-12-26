@@ -2,8 +2,6 @@ package com.gesturebar;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.content.pm.PackageManager;
-import android.content.pm.ResolveInfo;
 import android.text.Editable;
 import android.text.TextWatcher;
 import java.util.ArrayList;
@@ -95,10 +93,12 @@ public class MainActivity extends Activity {
             String side = BarService.SIDES[i];
             LinearLayout c = card(root);
             toggle(c, names[i], side + "use", true);
-            text(c, "스와이프 동작 (눌러서 변경)");
+            text(c, "제스처 동작 (눌러서 변경)");
             String[] arrows = i == 0 ? new String[]{"↑ 위", "→ 직선", "↗ 대각선 위", "↘ 대각선 아래"}
                     : new String[]{"↑ 위", "← 직선", "↖ 대각선 위", "↙ 대각선 아래"};
             for (int g = 0; g < 4; g++) gesture(c, side, g, arrows[g]);
+            gesture(c, side, 4, "● 한 번 탭");
+            gesture(c, side, 5, "◉ 길게 누르기");
             slider(c, side, "margin", "가장자리 여백", 0, 100, "dp");
             slider(c, side, "width", "바 너비", 4, 50, "dp");
             slider(c, side, "height", "바 높이", 60, 600, "dp");
@@ -106,37 +106,32 @@ public class MainActivity extends Activity {
             slider(c, side, "clear", "투명도 (100%는 안 보임)", 0, 100, "%");
         }
 
-        LinearLayout edge = card(root);
-        text(edge, "엣지패널 핸들 위치 (실제 핸들과 맞춰주세요)");
-        Button edgeSide = new Button(this);
-        edgeSide.setText(prefs.getInt("edgeSide", 0) == 0 ? "핸들: 왼쪽" : "핸들: 오른쪽");
-        edgeSide.setOnClickListener(v -> {
-            int next = 1 - prefs.getInt("edgeSide", 0);
-            prefs.edit().putInt("edgeSide", next).apply();
-            edgeSide.setText(next == 0 ? "핸들: 왼쪽" : "핸들: 오른쪽");
-        });
-        edge.addView(edgeSide);
-        TextView posLabel = text(edge, "위에서부터  " + prefs.getInt("edgePos", 25) + "%");
-        SeekBar pos = new SeekBar(this);
-        pos.setMin(5);
-        pos.setMax(95);
-        pos.setProgress(prefs.getInt("edgePos", 25));
-        pos.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            public void onProgressChanged(SeekBar s, int v, boolean user) {
-                posLabel.setText("위에서부터  " + v + "%");
-                prefs.edit().putInt("edgePos", v).apply();
-            }
-            public void onStartTrackingTouch(SeekBar s) {}
-            public void onStopTrackingTouch(SeekBar s) {}
-        });
-        edge.addView(pos);
-        Button test = new Button(this);
-        test.setText("엣지패널 열기 시험 (빨간 점 = 시작 위치)");
-        test.setOnClickListener(v -> {
-            if (!enabled()) Toast.makeText(this, "접근성 권한을 먼저 켜주세요", Toast.LENGTH_SHORT).show();
-            else prefs.edit().putLong("edgeTest", System.currentTimeMillis()).apply();
-        });
-        edge.addView(test);
+        LinearLayout panel = card(root);
+        text(panel, "앱 패널");
+        panelSlider(panel, "panelMargin", "가장자리 여백", 0, 120, 20, "dp");
+        panelSlider(panel, "panelHeight", "패널 높이", 50, 95, 85, "%");
+        for (String side : BarService.SIDES) {
+            Button preview = new Button(this);
+            preview.setText(side.equals("L") ? "왼쪽에서 미리보기" : "오른쪽에서 미리보기");
+            preview.setOnClickListener(v -> {
+                if (!enabled()) Toast.makeText(this, "접근성 권한을 먼저 켜주세요", Toast.LENGTH_SHORT).show();
+                else prefs.edit().putString("panelSide", side)
+                        .putLong("panelTest", System.currentTimeMillis()).apply();
+            });
+            panel.addView(preview);
+        }
+        Button add = new Button(this);
+        add.setText("🔍 패널에 앱 추가");
+        add.setOnClickListener(v -> pickApp(app -> {
+            List<String> entries = Apps.panel(prefs);
+            if (!entries.contains(app.entry)) entries.add(app.entry);
+            savePanel(entries);
+        }));
+        panel.addView(add);
+        panelList = new LinearLayout(this);
+        panelList.setOrientation(LinearLayout.VERTICAL);
+        panel.addView(panelList);
+        drawPanelList();
 
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(0xFF0B1022);
@@ -145,7 +140,25 @@ public class MainActivity extends Activity {
         setContentView(scroll);
     }
 
-    private static final String[] ACTIONS = {"뒤로가기", "홈 화면", "최근 앱", "엣지패널", "앱 열기", "사용 안 함"};
+    private void panelSlider(LinearLayout parent, String key, String name, int min, int max, int def, String unit) {
+        int now = prefs.getInt(key, def);
+        TextView label = text(parent, name + "  " + now + unit);
+        SeekBar bar = new SeekBar(this);
+        bar.setMin(min);
+        bar.setMax(max);
+        bar.setProgress(now);
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int v, boolean user) {
+                label.setText(name + "  " + v + unit);
+                prefs.edit().putInt(key, v).apply();
+            }
+            public void onStartTrackingTouch(SeekBar s) {}
+            public void onStopTrackingTouch(SeekBar s) {}
+        });
+        parent.addView(bar);
+    }
+
+    private static final String[] ACTIONS = {"뒤로가기", "홈 화면", "최근 앱", "앱 패널", "앱 열기", "사용 안 함"};
 
     private void gesture(LinearLayout parent, String side, int g, String arrow) {
         Button button = new Button(this);
@@ -153,7 +166,11 @@ public class MainActivity extends Activity {
         label(button, side, g, arrow);
         button.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle(arrow)
                 .setItems(ACTIONS, (d, which) -> {
-                    if (which == 4) pickApp(button, side, g, arrow);
+                    if (which == 4) pickApp(app -> {
+                        prefs.edit().putInt(side + "a" + g, 4).putString(side + "p" + g, app.entry)
+                                .putString(side + "n" + g, app.label).apply();
+                        label(button, side, g, arrow);
+                    });
                     else {
                         prefs.edit().putInt(side + "a" + g, which).apply();
                         label(button, side, g, arrow);
@@ -168,21 +185,17 @@ public class MainActivity extends Activity {
         button.setText(arrow + "  :  " + name);
     }
 
-    private void pickApp(Button button, String side, int g, String arrow) {
-        PackageManager pm = getPackageManager();
-        List<ResolveInfo> apps = pm.queryIntentActivities(
-                new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0);
-        apps.sort(new ResolveInfo.DisplayNameComparator(pm));
-        List<ResolveInfo> shown = new ArrayList<>();
+    private void pickApp(Consumer<Apps.App> picked) {
+        List<Apps.App> apps = Apps.all(this);
+        List<Apps.App> shown = new ArrayList<>();
         ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1);
         Consumer<String> filter = q -> {
             shown.clear();
             adapter.clear();
-            for (ResolveInfo app : apps) {
-                String name = app.loadLabel(pm).toString();
-                if (name.toLowerCase().contains(q.toLowerCase().trim())) {
+            for (Apps.App app : apps) {
+                if (app.label.toLowerCase().contains(q.toLowerCase().trim())) {
                     shown.add(app);
-                    adapter.add(name);
+                    adapter.add(app.label);
                 }
             }
         };
@@ -203,12 +216,37 @@ public class MainActivity extends Activity {
         box.addView(list, new LinearLayout.LayoutParams(-1, dp(360)));
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("앱 선택").setView(box).show();
         list.setOnItemClickListener((parent, view, position, id) -> {
-            prefs.edit().putInt(side + "a" + g, 4)
-                    .putString(side + "p" + g, shown.get(position).activityInfo.packageName)
-                    .putString(side + "n" + g, adapter.getItem(position)).apply();
-            label(button, side, g, arrow);
+            picked.accept(shown.get(position));
             dialog.dismiss();
         });
+    }
+
+    private LinearLayout panelList;
+
+    private void savePanel(List<String> entries) {
+        prefs.edit().putString("panel", String.join("\n", entries)).apply();
+        drawPanelList();
+    }
+
+    private void drawPanelList() {
+        panelList.removeAllViews();
+        List<Apps.App> apps = Apps.all(this);
+        List<String> entries = Apps.panel(prefs);
+        for (int i = 0; i < entries.size(); i++) {
+            int at = i;
+            Apps.App app = Apps.find(apps, entries.get(i));
+            Button row = new Button(this);
+            row.setAllCaps(false);
+            row.setText((i + 1) + ". " + (app == null ? "(사용할 수 없는 앱)" : app.label));
+            row.setOnClickListener(v -> new AlertDialog.Builder(this)
+                    .setItems(new String[]{"앞으로 이동", "뒤로 이동", "삭제"}, (dialog, which) -> {
+                        String entry = entries.remove(at);
+                        if (which == 0) entries.add(Math.max(0, at - 1), entry);
+                        if (which == 1) entries.add(Math.min(entries.size(), at + 1), entry);
+                        savePanel(entries);
+                    }).show());
+            panelList.addView(row);
+        }
     }
 
     private boolean enabled() {

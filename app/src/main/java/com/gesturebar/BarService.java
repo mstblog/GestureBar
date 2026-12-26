@@ -35,30 +35,23 @@ public class BarService extends AccessibilityService implements SharedPreference
     }
 
     @Override public void onSharedPreferenceChanged(SharedPreferences p, String key) {
-        if ("edgeTest".equals(key)) testEdge();
-        else refresh();
+        if ("panelTest".equals(key)) showPanel(prefs.getString("panelSide", "L"));
+        else if (!"panel".equals(key)) refresh();
     }
 
-    // 밀기 시작점을 빨간 점으로 보여준 뒤 실행
-    private void testEdge() {
-        Rect screen = wm.getMaximumWindowMetrics().getBounds();
-        View dot = new View(this);
-        GradientDrawable g = new GradientDrawable();
-        g.setShape(GradientDrawable.OVAL);
-        g.setColor(0xFFFF1744);
-        dot.setBackground(g);
-        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(dp(28), dp(28),
+    private View panel;
+
+    private void showPanel(String side) {
+        closePanel();
+        panel = Panel.create(this, side, this::closePanel);
+        wm.addView(panel, new WindowManager.LayoutParams(-1, -1,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                PixelFormat.TRANSLUCENT);
-        lp.gravity = (prefs.getInt("edgeSide", 0) == 0 ? Gravity.LEFT : Gravity.RIGHT) | Gravity.TOP;
-        lp.y = screen.height() * prefs.getInt("edgePos", 25) / 100 - dp(14);
-        wm.addView(dot, lp);
-        new Handler(Looper.getMainLooper()).postDelayed(() -> {
-            wm.removeView(dot);
-            openEdgePanel();
-        }, 2000);
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT));
+    }
+
+    private void closePanel() {
+        if (panel != null) { wm.removeView(panel); panel = null; }
     }
 
     private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
@@ -104,11 +97,36 @@ public class BarService extends AccessibilityService implements SharedPreference
 
     private View.OnTouchListener swipe(String side) {
         float[] down = new float[2];
+        boolean[] state = new boolean[2]; // 0: 길게 누름 실행됨, 1: 손가락이 움직임
+        Handler handler = new Handler(Looper.getMainLooper());
+        View[] pressed = new View[1];
+        Runnable longPress = () -> {
+            state[0] = true;
+            run(pressed[0], side, 5);
+        };
         return (v, e) -> {
-            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            int type = e.getActionMasked();
+            int slop = ViewConfiguration.get(this).getScaledTouchSlop();
+            if (type == MotionEvent.ACTION_DOWN) {
                 down[0] = e.getRawX();
                 down[1] = e.getRawY();
-            } else if (e.getActionMasked() == MotionEvent.ACTION_UP) {
+                state[0] = state[1] = false;
+                pressed[0] = v;
+                handler.postDelayed(longPress, ViewConfiguration.getLongPressTimeout());
+            } else if (type == MotionEvent.ACTION_MOVE) {
+                if (Math.hypot(e.getRawX() - down[0], e.getRawY() - down[1]) > slop) {
+                    state[1] = true;
+                    handler.removeCallbacks(longPress);
+                }
+            } else if (type == MotionEvent.ACTION_CANCEL) {
+                handler.removeCallbacks(longPress);
+            } else if (type == MotionEvent.ACTION_UP) {
+                handler.removeCallbacks(longPress);
+                if (state[0]) return true;
+                if (!state[1]) {
+                    run(v, side, 4);
+                    return true;
+                }
                 float inward = (e.getRawX() - down[0]) * (side.equals("L") ? 1 : -1);
                 float up = down[1] - e.getRawY();
                 if (Math.hypot(inward, up) < dp(40)) return true;
@@ -128,46 +146,14 @@ public class BarService extends AccessibilityService implements SharedPreference
         if (action == 0) performGlobalAction(GLOBAL_ACTION_BACK);
         else if (action == 1) performGlobalAction(GLOBAL_ACTION_HOME);
         else if (action == 2) performGlobalAction(GLOBAL_ACTION_RECENTS);
-        else if (action == 3) openEdgePanel();
+        else if (action == 3) showPanel(side);
         else {
-            Intent app = getPackageManager().getLaunchIntentForPackage(prefs.getString(side + "p" + gesture, ""));
-            if (app == null) Toast.makeText(this, "앱을 다시 지정해 주세요", Toast.LENGTH_SHORT).show();
-            else startActivity(app.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            Apps.launch(this, prefs.getString(side + "p" + gesture, ""));
         }
     }
 
     static int action(SharedPreferences p, String side, int gesture) {
         return p.getInt(side + "a" + gesture, gesture == 0 ? 0 : 5);
-    }
-
-    // 삼성은 엣지패널 호출 API가 없어, 핸들을 안쪽으로 미는 동작을 대신 실행
-    private void openEdgePanel() {
-        Rect screen = wm.getMaximumWindowMetrics().getBounds();
-        boolean left = prefs.getInt("edgeSide", 0) == 0;
-        float x = left ? 1 : screen.width() - 2;
-        float y = screen.height() * prefs.getInt("edgePos", 25) / 100f;
-        Path path = new Path();
-        path.moveTo(x, y);
-        path.lineTo(x + (left ? dp(220) : -dp(220)), y);
-        passThrough(true);
-        Handler handler = new Handler(Looper.getMainLooper());
-        handler.postDelayed(() -> dispatchGesture(new GestureDescription.Builder()
-                .addStroke(new GestureDescription.StrokeDescription(path, 0, 350)).build(), new GestureResultCallback() {
-            @Override public void onCancelled(GestureDescription d) {
-                Toast.makeText(BarService.this, "밀기 동작이 취소됐어요", Toast.LENGTH_SHORT).show();
-            }
-        }, null), 150);
-        handler.postDelayed(() -> passThrough(false), 700);
-    }
-
-    private void passThrough(boolean on) {
-        for (View bar : bars) {
-            if (bar == null) continue;
-            WindowManager.LayoutParams lp = (WindowManager.LayoutParams) bar.getLayoutParams();
-            if (on) lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-            else lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-            wm.updateViewLayout(bar, lp);
-        }
     }
 
     private void remove(int i) {
@@ -176,6 +162,7 @@ public class BarService extends AccessibilityService implements SharedPreference
 
     @Override public void onConfigurationChanged(Configuration c) {
         super.onConfigurationChanged(c);
+        closePanel();
         if (prefs != null) refresh();
     }
     @Override public void onAccessibilityEvent(AccessibilityEvent e) {}
@@ -183,6 +170,7 @@ public class BarService extends AccessibilityService implements SharedPreference
     @Override public void onDestroy() {
         if (prefs != null) {
             prefs.unregisterOnSharedPreferenceChangeListener(this);
+            closePanel();
             remove(0);
             remove(1);
         }
